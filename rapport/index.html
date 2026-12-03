@@ -110,6 +110,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
     <script src="../js/planb-common.js"></script>
     <script src="../js/caisse-calc.js"></script>
+    <script src="../js/objectifs.js"></script>
     <script>
         const sb = PLANB.client();
         const ETABS = [
@@ -168,7 +169,7 @@
             const debutMois = new Date(J.getFullYear(), J.getMonth(), 1);
             const dsMois = dstr(debutMois);
             const dsVeilleCaisse = dstr(addDays(J, -1) < debutMois ? addDays(J, -1) : debutMois); // pour le fond de caisse de J
-            const n1Debut = dstr(addDays(debutMois, -364)), n1Fin = dstr(addDays(J, -364)); // meme jour de semaine, annee precedente
+            const n1Debut = dstr(addDays(debutMois, -364)), n1Fin = dstr(addDays(J1, -364)); // meme jour de semaine, annee precedente (jusqu a J+1 pour les couverts attendus)
             const isoJ = J.toISOString(), isoJ1 = J1.toISOString(), isoJ2 = J2.toISOString();
             const isoLiaison = addDays(J, -6).toISOString(); // cahier de liaison : 7 derniers jours + aujourd'hui
             const demainReel = dstr(addDays(new Date(), 1));
@@ -176,7 +177,8 @@
             const q = await Promise.all([
                 sb.from('caisse_controle').select('*').eq('etablissement', etab).gte('date', dsVeilleCaisse).lte('date', ds),
                 sb.from('ventes_journalieres').select('date, ca_ttc, couverts').eq('etablissement', etab).gte('date', n1Debut).lte('date', n1Fin),
-                sb.from('briefing_previsions').select('date, ca_prevu, couverts_attendus').eq('etablissement', etab).gte('date', dsMois).lte('date', ds1),
+                // Objectifs de CA : base unique Ventes > Objectifs (js/objectifs.js), la meme que le Briefing et le Dashboard
+                sb.from('objectifs_ventes').select('date, ca_ttc_objectif').eq('etablissement', etab).gte('date', dsMois).lte('date', ds1),
                 sb.from('tasks').select('id, tache, creneau, equipe, echeance, fait_par_id, fait_par_initiales, date_validation').eq('etablissement', etab).gte('echeance', ds).lte('echeance', ds2).order('priorite', { ascending: true }),
                 sb.from('temp_releves').select('frigo_id, frigo_nom, temperature, hors_norme, statut, user_nom, created_at').eq('etablissement', etab).eq('date', ds).order('created_at'),
                 sb.from('temp_frigos').select('id, nom').eq('etablissement', etab).eq('actif', true),
@@ -212,10 +214,16 @@
             const caisseByDate = {};
             d.caisse.forEach(c => { caisseByDate[c.date] = c; });
             const prevuByDate = {};
-            d.previsions.forEach(p => { prevuByDate[p.date] = (prevuByDate[p.date] || 0) + n(p.ca_prevu); });
-            const couvAttendus = d.previsions.filter(p => p.date === d.ds1).reduce((s, p) => s + (p.couverts_attendus || 0), 0);
-            const n1ByDate = {};
-            d.ventesN1.forEach(v => { n1ByDate[v.date] = (n1ByDate[v.date] || 0) + n(v.ca_ttc); });
+            d.previsions.forEach(p => { prevuByDate[p.date] = (prevuByDate[p.date] || 0) + n(p.ca_ttc_objectif); });
+            const n1ByDate = {}, couvN1ByDate = {};
+            d.ventesN1.forEach(v => {
+                n1ByDate[v.date] = (n1ByDate[v.date] || 0) + n(v.ca_ttc);
+                couvN1ByDate[v.date] = (couvN1ByDate[v.date] || 0) + n(v.couverts);
+            });
+            // Couverts attendus J+1 = couverts du meme jour de semaine N-1 x multiplicateur d objectif
+            const multObj = (typeof PBT_OBJECTIFS !== 'undefined' && PBT_OBJECTIFS[d.etab]) ? PBT_OBJECTIFS[d.etab].multVsN1 : 1.02;
+            const couvN1J1 = couvN1ByDate[dstr(addDays(d.J, -363))] || 0;
+            const couvAttendus = couvN1J1 ? Math.round(couvN1J1 * multObj) : 0;
             const caOf = c => n(c.ca) + n(c.vae);
 
             // Jour J
@@ -409,7 +417,7 @@
 
             // --- Bloc 1 : la journee d'hier + le mois ---
             html += `<div class="bloc"><div class="bloc-title">💰 La journée (${jourCourt(d.J)})</div><div class="money-grid">`;
-            html += `<div class="money-tile"><div class="lbl">CA caisse</div><div class="val">${a.ca !== null ? money(a.ca) : '—'}</div>${a.ca !== null && a.caN1 ? pctBadge(((a.ca - a.caN1) / a.caN1) * 100, 'vs N-1') : ''}${a.prevuJ ? `<div class="sub">prévu ${money0(a.prevuJ)}</div>` : ''}</div>`;
+            html += `<div class="money-tile"><div class="lbl">CA caisse</div><div class="val">${a.ca !== null ? money(a.ca) : '—'}</div>${a.ca !== null && a.caN1 ? pctBadge(((a.ca - a.caN1) / a.caN1) * 100, 'vs N-1') : ''}${a.prevuJ ? `<div class="sub">objectif ${money0(a.prevuJ)}</div>` : ''}</div>`;
             // Controle de caisse
             const c = a.c;
             let ecartHtml = '—', ecartCls = '';
@@ -423,7 +431,7 @@
             html += `<div class="money-tile"><div class="lbl">Écart de caisse</div><div class="val ${ecartCls}" style="${ecartCls === '' && a.ecart !== null ? 'color:var(--orange)' : ''}">${ecartHtml}</div><div class="sub">${valideBadge}${c && c.saisi_par_nom ? ' ' + esc(prenom(c.saisi_par_nom)) : ''}</div></div>`;
             // Mois
             const moisLbl = d.J.toLocaleDateString('fr-FR', { month: 'long' });
-            html += `<div class="money-tile"><div class="lbl">${esc(moisLbl)} (${a.nbJours} j)</div><div class="val" style="font-size:16px;">${a.nbJours ? money0(a.cumul) : '—'}</div>${pctBadge(a.pctN1, 'vs N-1')}${a.pctPrevu !== null ? `<div class="sub ${a.pctPrevu >= 100 ? 'pos' : 'neg'}">${a.pctPrevu.toFixed(0)} % du prévu</div>` : ''}</div>`;
+            html += `<div class="money-tile"><div class="lbl">${esc(moisLbl)} (${a.nbJours} j)</div><div class="val" style="font-size:16px;">${a.nbJours ? money0(a.cumul) : '—'}</div>${pctBadge(a.pctN1, 'vs N-1')}${a.pctPrevu !== null ? `<div class="sub ${a.pctPrevu >= 100 ? 'pos' : 'neg'}">${a.pctPrevu.toFixed(0)} % de l&#39;objectif</div>` : ''}</div>`;
             html += `</div></div>`;
 
             // --- Bloc 2 : aujourd'hui ---
@@ -435,7 +443,7 @@
                 if (p.service === 'soir' || p.service === 'journee') soir.add(p.employe_nom);
             });
             html += `<div class="bloc"><div class="bloc-title">📅 Aujourd'hui (${jourCourt(addDays(d.J, 1))})</div><div class="chips">`;
-            html += `<div class="chip">CA attendu : <b>${a.attendu ? money0(a.attendu) : '—'}</b>${a.couvAttendus ? ` <span class="small">· ${a.couvAttendus} couv.</span>` : ''}</div>`;
+            html += `<div class="chip">Objectif CA : <b>${a.attendu ? money0(a.attendu) : '—'}</b>${a.couvAttendus ? ` <span class="small">· ${a.couvAttendus} couv.</span>` : ''}</div>`;
             html += d.planning.length ? `<div class="chip">Équipe midi <b>${midi.size}</b> · soir <b>${soir.size}</b></div>` : `<div class="chip"><span class="small">Pas de planning synchronisé</span></div>`;
             html += `</div><div class="sub-title" style="margin-top:10px;">📋 TAF</div>`;
             html += renderTafJour(tafJ1, "Aujourd'hui", addDays(d.J, 1));

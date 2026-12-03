@@ -12,7 +12,7 @@
 //   3. Gestion du clic sur la notification (focus tab existante OU ouvre l'app)
 // ============================================================================
 
-const CACHE_NAME = 'planb-tools-v141';  // bump a chaque mise a jour du SW (v141 : Admin onglet jeton L Addition 26/11/2026)
+const CACHE_NAME = 'planb-tools-v142';  // bump a chaque mise a jour du SW (v142 : objectif de CA base unique Briefing/Rapport 03/12/2026)
 // Chemins RELATIFS : le site vit sous /planb-tools/ (GitHub Pages), pas a la racine
 const PRECACHE_URLS = ['./', './index.html', './manifest.json'];
 

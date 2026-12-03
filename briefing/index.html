@@ -9,6 +9,7 @@
     <meta name="theme-color" content="#f97316">
     <title>Briefings - PlanB Tools</title>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+    <script src="../js/objectifs.js"></script>
     <style>
         :root {
             --orange: #f97316;
@@ -1374,7 +1375,7 @@
                             <div class="kpi-value">${c.couverts_attendus || '—'}</div>
                         </div>
                         <div class="kpi-card highlight">
-                            <div class="kpi-label">CA Prevu</div>
+                            <div class="kpi-label">Objectif CA</div>
                             <div class="kpi-value">${formatMoney(c.ca_prevu)}</div>
                         </div>
                     </div>
@@ -1384,6 +1385,7 @@
                             <div class="kpi-value" style="color:var(--blue);">${formatMoney(c.ca_n1)} — ${c.couverts_n1 || '—'} couv.</div>
                         </div>
                     </div>
+                    ${c.tendance_txt ? `<div style="font-size:12px; color:var(--gray-500); margin-top:8px;">📈 ${escapeHtml(c.tendance_txt)}</div>` : ''}
                 `, true);
             }
 
@@ -1878,43 +1880,22 @@
                 }
 
                 if (!briefing) {
-                    // === N-1 PAR JOUR DE SEMAINE (TOTAL JOUR = midi + soir) ===
-                    // Les previsions sont stockees avec date = date_originale_2025 + 365 jours
-                    // Pour comparer le meme jour de semaine, il faut chercher a date + 1 jour
-                    // (car 365 - 364 = 1, et 364 jours = 52 semaines exactes)
+                    // === OBJECTIF DU JOUR + N-1 ALIGNE (base unique : objectifs_ventes, js/objectifs.js) ===
+                    // Meme chiffre que Ventes > Objectifs, le Dashboard et le Rapport journalier.
+                    // ca_prevu garde son nom dans chiffres (compatibilite anciens briefings et Rapport).
                     let prevData = {};
                     if (!isDemo) {
-                        const lookupDate = new Date(consultDate + 'T12:00:00');
-                        lookupDate.setDate(lookupDate.getDate() + 1);
-                        const lookupDateStr = lookupDate.toISOString().split('T')[0];
-
-                        // Charger TOUTES les previsions du jour (midi + soir) pour avoir le total
-                        const { data: allPrev } = await supabaseClient
-                            .from('briefing_previsions')
-                            .select('*')
-                            .eq('date', lookupDateStr)
-                            .eq('etablissement', currentEstablishment);
-
-                        if (allPrev && allPrev.length > 0) {
-                            // Sommer midi + soir pour CA N-1 et couverts N-1
-                            let totalCaN1 = 0, totalCouvN1 = 0;
-                            let totalCaPrevu = 0, totalCouvPrevu = 0;
-                            allPrev.forEach(p => {
-                                totalCaN1 += (p.ca_n1 || 0);
-                                totalCouvN1 += (p.couverts_n1 || 0);
-                                totalCaPrevu += (p.ca_prevu || 0);
-                                totalCouvPrevu += (p.couverts_attendus || 0);
-                            });
-                            const tmN1 = totalCouvN1 > 0 ? (totalCaN1 / totalCouvN1) : 0;
-
-                            prevData = {
-                                ca_n1: Math.round(totalCaN1 * 100) / 100,
-                                couverts_n1: totalCouvN1,
-                                ticket_moyen_n1: Math.round(tmN1 * 100) / 100,
-                                ca_prevu: Math.round(totalCaPrevu * 100) / 100,
-                                couverts_attendus: totalCouvPrevu
-                            };
-                        }
+                        const obj = await objChargerJour(supabaseClient, currentEstablishment, consultDate);
+                        prevData = {
+                            ca_n1: obj.ca_n1 || 0,
+                            couverts_n1: obj.couverts_n1 || 0,
+                            ticket_moyen_n1: obj.ticket_moyen_n1 || 0,
+                            ca_prevu: obj.objectif || 0,
+                            couverts_attendus: obj.couverts_attendus || 0,
+                            objectif_source: obj.objectif_source || null,
+                            objectif_txt: objTexteSource(obj),
+                            tendance_txt: objTexteTendance(obj)
+                        };
 
                         // Also load veille data from caisse_controle if available
                         const veille = new Date(consultDate + 'T12:00:00');
@@ -1930,27 +1911,6 @@
                             prevData.ca_veille = caisseData[0].ca;
                         }
 
-                        // === AUTO-FILL depuis ventes_journalieres ===
-                        // N-1 : même jour de semaine, semaine précédente
-                        if (!prevData.ca_n1) {
-                            const n1Date = new Date(consultDate + 'T12:00:00');
-                            n1Date.setDate(n1Date.getDate() - 7);
-                            const n1Str = n1Date.toISOString().split('T')[0];
-                            const { data: ventesN1 } = await supabaseClient
-                                .from('ventes_journalieres')
-                                .select('ca_ttc, couverts')
-                                .eq('date', n1Str)
-                                .eq('etablissement', currentEstablishment);
-                            if (ventesN1 && ventesN1.length > 0) {
-                                const caN1 = ventesN1.reduce((s, v) => s + (v.ca_ttc || 0), 0);
-                                const couvN1 = ventesN1.reduce((s, v) => s + (v.couverts || 0), 0);
-                                if (caN1 > 0) {
-                                    prevData.ca_n1 = Math.round(caN1 * 100) / 100;
-                                    prevData.couverts_n1 = couvN1;
-                                    prevData.ticket_moyen_n1 = couvN1 > 0 ? Math.round(caN1 / couvN1 * 100) / 100 : 0;
-                                }
-                            }
-                        }
                         // Veille : depuis ventes_journalieres si pas trouvé dans caisse_controle
                         if (!prevData.ca_veille) {
                             const { data: ventesVeille } = await supabaseClient
@@ -2121,12 +2081,16 @@
                         <div class="form-group"><label class="form-label">CA N-1</label><input type="number" class="form-input" id="f-ca-n1" value="${n(b.chiffres?.ca_n1)}" inputmode="decimal" step="0.01"></div>
                         <div class="form-group"><label class="form-label">Couverts N-1</label><input type="number" class="form-input" id="f-couverts-n1" value="${n(b.chiffres?.couverts_n1)}" inputmode="numeric"></div>
                     </div>
-                    <div style="font-size:12px; font-weight:700; color:var(--gray-500); margin: 8px 0;">PREVISIONS</div>
+                    <div style="font-size:12px; font-weight:700; color:var(--gray-500); margin: 8px 0;">OBJECTIF DU JOUR</div>
                     <div class="form-row">
                         <div class="form-group"><label class="form-label">Reservations</label><input type="number" class="form-input" id="f-reservations" value="${n(b.chiffres?.reservations)}" inputmode="numeric"></div>
                         <div class="form-group"><label class="form-label">Couv. attendus</label><input type="number" class="form-input" id="f-couverts-attendus" value="${n(b.chiffres?.couverts_attendus)}" inputmode="numeric"></div>
-                        <div class="form-group"><label class="form-label">CA Prevu</label><input type="number" class="form-input" id="f-ca-prevu" value="${n(b.chiffres?.ca_prevu)}" inputmode="decimal" step="0.01"></div>
+                        <div class="form-group"><label class="form-label">Objectif CA</label><input type="number" class="form-input" id="f-ca-prevu" value="${n(b.chiffres?.ca_prevu)}" inputmode="decimal" step="0.01"></div>
                     </div>
+                    ${b.chiffres?.objectif_txt || b.chiffres?.tendance_txt ? `<div style="font-size:12px; color:var(--gray-500); line-height:1.5; margin-top:4px;">
+                        ${b.chiffres?.objectif_txt ? `<div>🎯 ${escapeHtml(b.chiffres.objectif_txt)}</div>` : ''}
+                        ${b.chiffres?.tendance_txt ? `<div>📈 ${escapeHtml(b.chiffres.tendance_txt)}</div>` : ''}
+                    </div>` : ''}
                 </div>
             </div>`;
 
@@ -2787,6 +2751,9 @@
                         reservations: parseInt(document.getElementById('f-reservations')?.value) || 0,
                         couverts_attendus: parseInt(document.getElementById('f-couverts-attendus')?.value) || 0,
                         ca_prevu: parseFloat(document.getElementById('f-ca-prevu')?.value) || 0,
+                        objectif_source: editingBriefing?.chiffres?.objectif_source || null,
+                        objectif_txt: editingBriefing?.chiffres?.objectif_txt || null,
+                        tendance_txt: editingBriefing?.chiffres?.tendance_txt || null,
                         meteo: editingBriefing?.chiffres?.meteo || null,
                         tendances: editingBriefing?.chiffres?.tendances || null
                     },
@@ -2870,176 +2837,21 @@
                 return;
             }
 
+            // Depuis le 03/12/2026, les objectifs de CA se gerent dans Ventes > Objectifs
+            // (base unique partagee avec le Dashboard et le Rapport journalier).
+            // L ancien formulaire briefing_previsions (import de mars 2026) n est plus lu.
             container.innerHTML = `
-                <div style="padding:0;">
-                    <div class="date-nav" style="margin-bottom:16px;">
-                        <button class="date-nav-btn" onclick="navPrevDate(-1)">&#9664;</button>
-                        <div class="date-nav-label" id="prev-date-label">${formatDateFr(consultDate)}</div>
-                        <button class="date-nav-today" onclick="navPrevToday()">Aujourd'hui</button>
-                        <button class="date-nav-btn" onclick="navPrevDate(1)">&#9654;</button>
-                    </div>
-                    <div class="service-selector" id="prev-service-sel" style="margin-bottom:16px;">
-                        <button class="service-btn active" data-service="midi" onclick="selectPrevService('midi')">&#9728;&#65039; Midi</button>
-                        <button class="service-btn" data-service="soir" onclick="selectPrevService('soir')">&#127769; Soir</button>
-                    </div>
-                    <div id="previsions-form"></div>
-                </div>`;
-
-            loadPrevisionsData();
-        }
-
-        let prevService = 'midi';
-
-        function navPrevDate(offset) {
-            const d = new Date(consultDate);
-            d.setDate(d.getDate() + offset);
-            consultDate = d.toISOString().split('T')[0];
-            document.getElementById('prev-date-label').textContent = formatDateFr(consultDate);
-            loadPrevisionsData();
-        }
-
-        function navPrevToday() {
-            consultDate = new Date().toISOString().split('T')[0];
-            document.getElementById('prev-date-label').textContent = formatDateFr(consultDate);
-            loadPrevisionsData();
-        }
-
-        function selectPrevService(service) {
-            prevService = service;
-            document.querySelectorAll('#prev-service-sel .service-btn').forEach(btn => {
-                btn.classList.toggle('active', btn.dataset.service === service);
-            });
-            loadPrevisionsData();
-        }
-
-        async function loadPrevisionsData() {
-            const form = document.getElementById('previsions-form');
-            if (!form) return;
-
-            let prev = null;
-            if (!isDemo) {
-                const { data } = await supabaseClient
-                    .from('briefing_previsions')
-                    .select('*')
-                    .eq('date', consultDate)
-                    .eq('etablissement', currentEstablishment)
-                    .eq('service', prevService)
-                    .limit(1);
-                prev = data && data.length > 0 ? data[0] : null;
-
-                // Auto-fill N-1 et Veille depuis ventes_journalieres si pas de prévisions
-                if (!prev || (!prev.ca_n1 && !prev.ca_veille)) {
-                    if (!prev) prev = {};
-                    // N-1 : même jour semaine -7j
-                    if (!prev.ca_n1) {
-                        const n1Date = new Date(consultDate + 'T12:00:00');
-                        n1Date.setDate(n1Date.getDate() - 7);
-                        const n1Str = n1Date.toISOString().split('T')[0];
-                        const { data: vN1 } = await supabaseClient
-                            .from('ventes_journalieres')
-                            .select('ca_ttc, couverts')
-                            .eq('date', n1Str)
-                            .eq('etablissement', currentEstablishment)
-                            .eq('service', prevService);
-                        if (vN1 && vN1.length > 0) {
-                            const ca = vN1.reduce((s, v) => s + (v.ca_ttc || 0), 0);
-                            const couv = vN1.reduce((s, v) => s + (v.couverts || 0), 0);
-                            if (ca > 0) {
-                                prev.ca_n1 = Math.round(ca * 100) / 100;
-                                prev.couverts_n1 = couv;
-                                prev.ticket_moyen_n1 = couv > 0 ? Math.round(ca / couv * 100) / 100 : 0;
-                            }
-                        }
-                    }
-                    // Veille
-                    if (!prev.ca_veille) {
-                        const veilleD = new Date(consultDate + 'T12:00:00');
-                        veilleD.setDate(veilleD.getDate() - 1);
-                        const vStr = veilleD.toISOString().split('T')[0];
-                        const { data: vV } = await supabaseClient
-                            .from('ventes_journalieres')
-                            .select('ca_ttc, couverts')
-                            .eq('date', vStr)
-                            .eq('etablissement', currentEstablishment);
-                        if (vV && vV.length > 0) {
-                            const caV = vV.reduce((s, v) => s + (v.ca_ttc || 0), 0);
-                            const couvV = vV.reduce((s, v) => s + (v.couverts || 0), 0);
-                            if (caV > 0) {
-                                prev.ca_veille = Math.round(caV * 100) / 100;
-                                prev.couverts_veille = couvV;
-                                prev.ticket_moyen_veille = couvV > 0 ? Math.round(caV / couvV * 100) / 100 : 0;
-                            }
-                        }
-                    }
-                }
-            }
-
-            form.innerHTML = `
                 <div class="form-section" style="box-shadow:none; border:1px solid var(--gray-200);">
-                    <div style="padding:14px;">
-                        <div style="font-size:12px; font-weight:700; color:var(--gray-500); margin-bottom:10px;">CHIFFRES N-1 <span style="font-weight:400; color:var(--accent);">(auto depuis Ventes)</span></div>
-                        <div class="form-row">
-                            <div class="form-group"><label class="form-label">CA N-1</label><input type="number" class="form-input" id="p-ca-n1" value="${n(prev?.ca_n1)}" inputmode="decimal" step="0.01"></div>
-                            <div class="form-group"><label class="form-label">Couverts N-1</label><input type="number" class="form-input" id="p-couverts-n1" value="${n(prev?.couverts_n1)}" inputmode="numeric"></div>
-                            <div class="form-group"><label class="form-label">Ticket moy. N-1</label><input type="number" class="form-input" id="p-tm-n1" value="${n(prev?.ticket_moyen_n1)}" inputmode="decimal" step="0.01"></div>
+                    <div style="padding:18px 16px;">
+                        <div style="font-size:16px; font-weight:700; margin-bottom:8px;">🎯 Les objectifs de CA se gèrent dans Ventes › Objectifs</div>
+                        <div style="font-size:13px; color:var(--gray-600); line-height:1.5; margin-bottom:14px;">
+                            Le briefing reprend automatiquement l'objectif du jour (CA N-1 aligné sur le même jour de semaine × +2 % Freddy / +5 % Liesel),
+                            le même chiffre que le Dashboard et le Rapport journalier. Pour un jour particulier (fête, groupe, fermeture),
+                            saisis un objectif manuel avec un commentaire dans Ventes › Objectifs : la rédaction du briefing le reprendra.
                         </div>
-                        <div style="font-size:12px; font-weight:700; color:var(--gray-500); margin: 10px 0;">CHIFFRES VEILLE</div>
-                        <div class="form-row">
-                            <div class="form-group"><label class="form-label">CA Veille</label><input type="number" class="form-input" id="p-ca-veille" value="${n(prev?.ca_veille)}" inputmode="decimal" step="0.01"></div>
-                            <div class="form-group"><label class="form-label">Couverts</label><input type="number" class="form-input" id="p-couverts-veille" value="${n(prev?.couverts_veille)}" inputmode="numeric"></div>
-                            <div class="form-group"><label class="form-label">Ticket moy.</label><input type="number" class="form-input" id="p-tm-veille" value="${n(prev?.ticket_moyen_veille)}" inputmode="decimal" step="0.01"></div>
-                        </div>
-                        <div style="font-size:12px; font-weight:700; color:var(--gray-500); margin: 10px 0;">PREVISIONS JOUR</div>
-                        <div class="form-row">
-                            <div class="form-group"><label class="form-label">Reservations</label><input type="number" class="form-input" id="p-reservations" value="${n(prev?.reservations)}" inputmode="numeric"></div>
-                            <div class="form-group"><label class="form-label">Couv. attendus</label><input type="number" class="form-input" id="p-couverts-attendus" value="${n(prev?.couverts_attendus)}" inputmode="numeric"></div>
-                            <div class="form-group"><label class="form-label">CA Prevu</label><input type="number" class="form-input" id="p-ca-prevu" value="${n(prev?.ca_prevu)}" inputmode="decimal" step="0.01"></div>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Notes</label>
-                            <textarea class="form-textarea" id="p-notes" placeholder="Contexte particulier...">${escapeHtml(prev?.notes || '')}</textarea>
-                        </div>
-                        <button class="btn-primary" style="width:100%;" onclick="savePrevisions()">&#128190; Enregistrer les previsions</button>
+                        <button class="btn-primary" style="width:100%;" onclick="try { sessionStorage.setItem('planb_initial_tab', 'objectifs'); } catch (e) {} window.location.href = '../ventes/';">Ouvrir Ventes › Objectifs</button>
                     </div>
                 </div>`;
-        }
-
-        async function savePrevisions() {
-            if (isDemo) {
-                showToast('Previsions enregistrees (demo)', 'success');
-                return;
-            }
-
-            try {
-                const record = {
-                    date: consultDate,
-                    etablissement: currentEstablishment,
-                    service: prevService,
-                    ca_n1: parseFloat(document.getElementById('p-ca-n1')?.value) || 0,
-                    couverts_n1: parseInt(document.getElementById('p-couverts-n1')?.value) || 0,
-                    ticket_moyen_n1: parseFloat(document.getElementById('p-tm-n1')?.value) || 0,
-                    ca_veille: parseFloat(document.getElementById('p-ca-veille')?.value) || 0,
-                    couverts_veille: parseInt(document.getElementById('p-couverts-veille')?.value) || 0,
-                    ticket_moyen_veille: parseFloat(document.getElementById('p-tm-veille')?.value) || 0,
-                    reservations: parseInt(document.getElementById('p-reservations')?.value) || 0,
-                    couverts_attendus: parseInt(document.getElementById('p-couverts-attendus')?.value) || 0,
-                    ca_prevu: parseFloat(document.getElementById('p-ca-prevu')?.value) || 0,
-                    notes: document.getElementById('p-notes')?.value || '',
-                    saisi_par_id: currentUser.id,
-                    saisi_par_nom: currentUser.nom,
-                    updated_at: new Date().toISOString()
-                };
-
-                const { error } = await supabaseClient
-                    .from('briefing_previsions')
-                    .upsert(record, { onConflict: 'date,etablissement,service' });
-
-                if (error) throw error;
-                showToast('Previsions enregistrees', 'success');
-            } catch (err) {
-                console.error('Error saving previsions:', err);
-                showToast('Erreur: ' + (err.message || ''), 'error');
-            }
         }
 
         // ============ HISTORIQUE TAB ============

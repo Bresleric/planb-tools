@@ -679,6 +679,12 @@ function checkPortalSession() {
   document.getElementById('user-info').textContent = `${currentUser.initiales || currentUser.nom} • ${currentEtablissement}`;
 
   setToday();
+
+  // Onglet demande par un autre module (ex. Briefing > "Ouvrir Ventes > Objectifs")
+  try {
+    const initial = sessionStorage.getItem('planb_initial_tab');
+    if (initial) { sessionStorage.removeItem('planb_initial_tab'); switchTab(initial); }
+  } catch (e) {}
 }
 
 // ============= DATE NAVIGATION =============

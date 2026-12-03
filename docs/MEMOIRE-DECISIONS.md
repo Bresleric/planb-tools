@@ -47,6 +47,36 @@
 - **Où** : `caisse/index.html` (`chargerCaLaddition`, `appliquerCaLaddition`),
   `supabase/functions/laddition-live/index.ts`, `scripts/migration-caisse-ca-laddition.sql`.
 
+## 🎯 Objectif de CA : base unique Ventes › Objectifs pour Briefing et Rapport (v142, 03/12/2026)
+
+- **Constat (Eric, 3/12)** : le « CA prévu » de la rédaction du briefing venait de
+  `briefing_previsions`, un import figé du 29/03/2026 (chiffres 2025, jusqu'en
+  mars 2027), jamais recalculé : Liesel −16 % sous le réel, Freddy faux jour par
+  jour. L'import rangeait les données 2025 à la même date calendaire (un jour de
+  semaine trop tard) : la Rédaction compensait en lisant la ligne du lendemain,
+  le Rapport journalier non (son « prévu » était d'un jour de semaine plus tôt),
+  et le formulaire Prévisions écrivait à la date exacte. Trois logiques.
+- **Décision** : une seule base, `objectifs_ventes` (Ventes › Objectifs, « générer
+  le mois », retouche manuelle avec commentaire), déjà affichée par le Dashboard.
+  Formule : CA N-1 **aligné sur le même jour de semaine** (méthode du Dashboard :
+  le 1er du mois calé sur le même jour de semaine en N-1) × 1,02 Freddy / 1,05
+  Liesel, lundi/mardi Liesel = 50 % de la moyenne N-1. C'est un **objectif**, pas
+  une prévision (nov. 2026 : Freddy 16 % sous l'objectif, Liesel 18 % au-dessus).
+- **Où** : `js/objectifs.js` (constantes `PBT_OBJECTIFS`, alignement N-1,
+  `objChargerJour(sb, etab, date)` → objectif + source, N-1, couverts attendus =
+  couverts N-1 × mult, tendance 4 semaines). Briefing : case « Objectif CA »
+  (clé `chiffres.ca_prevu` conservée), ligne « 🎯 source » et « 📈 tendance 4
+  dernières semaines : ±x % vs N-1 → rythme ≈ … » (info seulement, rien de
+  stocké à part le texte dans `chiffres`). Rapport : lit `objectifs_ventes`,
+  libellés « objectif ». Onglet Prévisions du Briefing : renvoi vers Ventes ›
+  Objectifs (`planb_initial_tab = objectifs`), code du formulaire supprimé.
+- **Sans objectif généré** (mois non semé) : calcul auto identique, mais sans
+  retouche manuelle possible → penser à générer le mois suivant dans Ventes ›
+  Objectifs avant le 1er (seuls nov. et déc. 2026 existent au 3/12).
+- **À faire plus tard** : faire lire `js/objectifs.js` par Dashboard et Ventes
+  (ils gardent leur copie des multiplicateurs : si on change 1,05, changer les
+  trois). `briefing_previsions` reste en base, plus lue par personne.
+
 ## 🔑 Jeton L'Addition : renouvellement depuis Admin + rappel Telegram (v141, déployé le 26/11/2026)
 
 - **Pourquoi** : le refreshToken L'Addition vit **18 à 19 jours, durée fixe, sans
