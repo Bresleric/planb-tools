@@ -66,8 +66,20 @@
   n'envoie que les totaux » si aucun détail n'a été reçu du service.
 - **Où** : `supabase/functions/laddition-live/index.ts` (v11),
   `scripts/migration-laddition-detail.sql`, `pilotage/index.html`.
-- **Au passage** : les photos L'Addition portent un champ `goal` (objectif saisi
-  dans la caisse) et `version_app` ; non exploités.
+- **Vraie cause, trouvée le soir même** (Eric : l'app L'Addition Live affiche bien
+  le détail de Freddy) : Freddy a **trois iPads** (AAEJK, AOS5W, JHNC0) qui
+  envoient chacun leurs photos (57 par jour contre 12 à Liesel). Le serveur ne
+  garde le bloc détail que sur la photo la plus récente toutes caisses
+  confondues, et `/api/data` ne renvoie qu'**une** photo par établissement, pas
+  forcément celle-là. L'appli Live lit `/api/data/establishment?email=…`, qui
+  renvoie **toutes les photos du jour** (+ `service.stats` par serveur, +
+  `forecast` = prévision du jour calculée par L'Addition, + `bookings`).
+  `laddition-live` v12 lit ce point d'entrée pour chaque établissement (repli
+  sur la photo unique si indisponible) : dernière photo = totaux, dernière photo
+  avec détail = détail. Le « dernier détail connu » reste en filet de sécurité.
+- **Au passage** : les photos portent `goal` (objectif saisi dans la caisse) et
+  `version_app` ; `forecast` (prévision L'Addition, fourchette basse/haute)
+  pourrait nourrir l'objectif du briefing un jour. Non exploités.
 
 ## 🔐 L'Addition : reconnexion automatique avec les identifiants du compte (v143, 05/12/2026)
 

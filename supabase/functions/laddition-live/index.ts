@@ -202,7 +202,7 @@ async function nouveauAccessToken(): Promise<string> {
   return await accessTokenDepuisRefresh(nouveau);
 }
 
-async function lireData(): Promise<any> {
+async function lireData(): Promise<{ j: any; token: string }> {
   let token = await cfgGet("laddition_access_token");
   for (let essai = 0; essai < 2; essai++) {
     if (!token) token = await nouveauAccessToken();
@@ -210,9 +210,24 @@ async function lireData(): Promise<any> {
     if (r.status === 401 || r.status === 403) { await r.body?.cancel(); token = null; continue; }
     const j = await r.json().catch(() => null);
     if (!r.ok || !j || j.ok !== true) throw new Error(`api/data -> HTTP ${r.status}`);
-    return j;
+    return { j, token };
   }
   throw new Error("L Addition refuse le jeton apres renouvellement");
+}
+
+// Toutes les photos du jour d un etablissement (05/12/2026). /api/data ne renvoie
+// qu UNE photo par etablissement ; avec plusieurs iPads (Freddy : 3), c est
+// souvent celle d un iPad sans bloc detail, alors que le serveur ne garde le
+// detail que sur la photo la plus recente toutes caisses confondues. Ce point
+// d entree (celui de l appli L Addition Live) renvoie la liste complete.
+// null si indisponible : on retombe sur la photo unique de /api/data.
+async function photosEtablissement(token: string, email: string): Promise<any[] | null> {
+  try {
+    const r = await fetch(`${BASE}/api/data/establishment?email=${encodeURIComponent(email)}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!r.ok) { await r.body?.cancel(); return null; }
+    const j = await r.json().catch(() => null);
+    return j && j.ok === true && Array.isArray(j.data) ? j.data : null;
+  } catch (_) { return null; }
 }
 
 function etabDe(company: string): string | null {
@@ -254,13 +269,15 @@ Deno.serve(async (req) => {
       resume.skipped = true;
       return new Response(JSON.stringify(resume), { headers: JSON_HEADERS });
     }
-    const j = await lireData();
+    const { j, token } = await lireData();
     const comptes: any[] = j.compte?.linked?.length ? j.compte.linked : [j.compte];
 
     for (const compte of comptes) {
       const etab = etabDe(compte.company);
-      const snaps: any[] = (j.data || {})[compte.email] || [];
       if (!etab) continue;
+      let snaps: any[] = (j.data || {})[compte.email] || [];
+      const toutes = await photosEtablissement(token, compte.email);
+      if (toutes && toutes.length) snaps = toutes;
       if (!snaps.length) {
         // Pas de service ouvert : on garde les dernieres donnees, on note juste le passage
         await supa.from("laddition_live").upsert({ etablissement: etab, synchro_le: maintenant, erreur: null }, { onConflict: "etablissement" });
@@ -292,9 +309,10 @@ Deno.serve(async (req) => {
         if (ligneAvant && ligneAvant.date_service === dateService && ligneAvant.detail_le) { precedent = ligneAvant; detailLe = ligneAvant.detail_le; }
       }
 
-      // Stock : quantite a la premiere photo du service vs maintenant
+      // Stock : quantite a la premiere photo du service (avec detail) vs maintenant
       const stockOuv = new Map<string, number>();
-      for (const s of stocksDe(parsed[0].d)) if (!s.doublon) stockOuv.set(s.cle, s.qte);
+      const premiereDetail = parsed.find((p) => aDetail(p.d));
+      for (const s of stocksDe(premiereDetail ? premiereDetail.d : {})) if (!s.doublon) stockOuv.set(s.cle, s.qte);
       const stocks = srcDetail
         ? stocksDe(d).map((s: any) => ({ nom: s.nom, cle: s.cle, qte: s.qte, qte_ouv: !s.doublon && stockOuv.has(s.cle) ? stockOuv.get(s.cle) : null }))
         : (precedent?.stocks || []);
