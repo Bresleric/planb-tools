@@ -629,6 +629,13 @@
             if (l && l.erreur) h += `<div class="live-err">⚠️ Synchro L'Addition en échec (${ilYa(l.erreur_le)}) : ${esc(l.erreur)}</div>`;
             else if (l && l.synchro_le && Date.now() - new Date(l.synchro_le).getTime() > 75 * 60000) h += `<div class="live-warn">⏳ Pas de synchro depuis ${ilYa(l.synchro_le).replace('il y a ', '')} — données peut-être en retard.</div>`;
             if (l && l.date_service && l.date_service !== dstr(new Date())) h += `<div class="live-warn">Pas de service ouvert aujourd'hui : ce sont les derniers chiffres connus.</div>`;
+            // Detail (plats, serveurs, stock) : la caisse peut n envoyer que les totaux.
+            // La synchro garde alors le dernier detail connu du service, date par detail_le.
+            if (l && l.maj_caisse) {
+                const aDetail = (l.produits || []).length || (l.serveurs || []).length;
+                if (!aDetail) h += `<div class="live-warn">📋 La caisse n'envoie que les totaux : aucun détail (plats, serveurs, stock) reçu pour ce service.</div>`;
+                else if (l.detail_le && new Date(l.maj_caisse).getTime() - new Date(l.detail_le).getTime() > 45 * 60000) h += `<div class="live-warn">📋 Détail (plats, serveurs, stock) arrêté à ${hhmm(l.detail_le)} : la caisse n'envoie plus que les totaux depuis. Chiffres du service à jour, détail figé.</div>`;
+            }
             return h;
         }
 

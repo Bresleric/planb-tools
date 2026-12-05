@@ -12,7 +12,7 @@
 //   3. Gestion du clic sur la notification (focus tab existante OU ouvre l'app)
 // ============================================================================
 
-const CACHE_NAME = 'planb-tools-v143';  // bump a chaque mise a jour du SW (v143 : L Addition reconnexion automatique 05/12/2026)
+const CACHE_NAME = 'planb-tools-v144';  // bump a chaque mise a jour du SW (v144 : Pilotage dernier detail connu L Addition 05/12/2026)
 // Chemins RELATIFS : le site vit sous /planb-tools/ (GitHub Pages), pas a la racine
 const PRECACHE_URLS = ['./', './index.html', './manifest.json'];
 

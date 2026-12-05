@@ -271,14 +271,33 @@ Deno.serve(async (req) => {
       // la plus recente fait foi.
       snaps.sort((a, b) => (a.update_ || 0) - (b.update_ || 0));
       const parsed = snaps.map((s) => ({ s, d: JSON.parse(s.data || "{}") }));
-      const { s: last, d } = parsed[parsed.length - 1];
+      const last = parsed[parsed.length - 1].s;
       const ouverture = Math.min(...snaps.map((s) => s.opening_date || Infinity));
       const dateService = dateParis(ouverture);
+
+      // Detail (serveurs, salles, produits, stock) : L Addition ne le garde que
+      // sur la photo la plus recente, et certaines caisses n envoient plus que les
+      // totaux (Freddy depuis le 04/12/2026). On prend la derniere photo du jour
+      // qui contient un detail ; a defaut, on GARDE le dernier detail connu du
+      // meme service (ligne precedente), date par detail_le, plutot que du vide.
+      const aDetail = (dd: any) => Object.keys(dd?.users || {}).length > 0 || (dd?.products || []).length > 0 || Object.keys(dd?.floors || {}).length > 0;
+      const srcDetail = [...parsed].reverse().find((p) => aDetail(p.d)) || null;
+      const d: any = srcDetail ? srcDetail.d : {};
+      let detailLe: string | null = srcDetail ? iso(srcDetail.s.update_) : null;
+      let precedent: any = null;
+      if (!srcDetail) {
+        const { data: ligneAvant } = await supa.from("laddition_live")
+          .select("date_service, detail_le, serveurs, salles, produits, options, menus, stocks, annulations")
+          .eq("etablissement", etab).maybeSingle();
+        if (ligneAvant && ligneAvant.date_service === dateService && ligneAvant.detail_le) { precedent = ligneAvant; detailLe = ligneAvant.detail_le; }
+      }
 
       // Stock : quantite a la premiere photo du service vs maintenant
       const stockOuv = new Map<string, number>();
       for (const s of stocksDe(parsed[0].d)) if (!s.doublon) stockOuv.set(s.cle, s.qte);
-      const stocks = stocksDe(d).map((s: any) => ({ nom: s.nom, cle: s.cle, qte: s.qte, qte_ouv: !s.doublon && stockOuv.has(s.cle) ? stockOuv.get(s.cle) : null }));
+      const stocks = srcDetail
+        ? stocksDe(d).map((s: any) => ({ nom: s.nom, cle: s.cle, qte: s.qte, qte_ouv: !s.doublon && stockOuv.has(s.cle) ? stockOuv.get(s.cle) : null }))
+        : (precedent?.stocks || []);
 
       // Ruptures : premiere photo ou un article suivi passe de >0 a <=0
       const ruptures = new Map<string, number>();
@@ -292,12 +311,16 @@ Deno.serve(async (req) => {
         prec = new Map(stocksDe(dd).map((x: any) => [x.cle, x.qte]));
       }
 
-      const serveurs = Object.values(d.users || {}).map((u: any) => ({
-        nom: [u.firstname, u.lastname].filter(Boolean).join(" ").replace(/\s+/g, " ").trim() || "?",
-        ca: r2(u.turnover), couverts: u.nb_guests || 0, additions: u.nb || 0, remise: r2(u.discount), offert: r2(u.offered),
-      }));
-      const salles = Object.values(d.floors || {}).map((f: any) => ({ nom: String(f.name || "").trim(), ca: r2(f.ca), remise: r2(f.discount) }));
-      const produits = lignesVentes(d.products);
+      const serveurs: any[] = srcDetail
+        ? Object.values(d.users || {}).map((u: any) => ({
+            nom: [u.firstname, u.lastname].filter(Boolean).join(" ").replace(/\s+/g, " ").trim() || "?",
+            ca: r2(u.turnover), couverts: u.nb_guests || 0, additions: u.nb || 0, remise: r2(u.discount), offert: r2(u.offered),
+          }))
+        : (precedent?.serveurs || []);
+      const salles: any[] = srcDetail
+        ? Object.values(d.floors || {}).map((f: any) => ({ nom: String(f.name || "").trim(), ca: r2(f.ca), remise: r2(f.discount) }))
+        : (precedent?.salles || []);
+      const produits: any[] = srcDetail ? lignesVentes(d.products) : (precedent?.produits || []);
       const ligne = {
         etablissement: etab,
         date_service: dateService,
@@ -312,11 +335,12 @@ Deno.serve(async (req) => {
         additions: serveurs.reduce((t, u) => t + u.additions, 0),
         moyenne_couvert: r2(last.guest_average),
         ticket_moyen: r2(last.order_average),
-        annulations: d.cancel || null,
+        annulations: srcDetail ? (d.cancel || null) : (precedent?.annulations || null),
         serveurs, salles, produits,
-        options: lignesVentes(d.modifiers, "modifier_name"),
-        menus: lignesVentes(d.menus),
+        options: srcDetail ? lignesVentes(d.modifiers, "modifier_name") : (precedent?.options || []),
+        menus: srcDetail ? lignesVentes(d.menus) : (precedent?.menus || []),
         stocks,
+        detail_le: detailLe,
         evolution: snaps.map((s) => ({ t: iso(s.update_), ca: r2(s.turnover), enc: r2(s.cashed) })),
         erreur: null,
       };

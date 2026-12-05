@@ -47,6 +47,28 @@
 - **Où** : `caisse/index.html` (`chargerCaLaddition`, `appliquerCaLaddition`),
   `supabase/functions/laddition-live/index.ts`, `scripts/migration-caisse-ca-laddition.sql`.
 
+## 📋 L'Addition Live : dernier détail connu quand la caisse n'envoie que les totaux (v144, 05/12/2026)
+
+- **Constat (Eric, 5/12)** : Pilotage › CA live sans détail pour Freddy, détail OK
+  pour Liesel. Cause côté caisse : depuis le 4/12 midi, l'iPad caisse de Freddy
+  (appareil AAEJK, app 5.10.1 contre 5.11.0 à Liesel) n'envoie qu'**une photo par
+  jour** et **sans bloc détail** (`data` nul) ; seuls total et couverts arrivent.
+  L'Addition ne conserve le bloc détail que sur la photo la plus récente.
+  Vérifications demandées à Eric : mise à jour de l'app, réglage Live, Wi-Fi,
+  changement d'iPad maître ; l'app L'Addition Live officielle doit montrer le
+  même trou, sinon c'est PBT.
+- **Correctif PBT** : `laddition-live` prend la dernière photo du jour qui
+  contient un détail ; sinon il **garde le dernier détail connu du même service**
+  (ligne précédente de `laddition_live`) au lieu d'écraser avec du vide, et date ce
+  détail dans la nouvelle colonne `detail_le`. Les totaux (CA, couverts, encaissé,
+  courbe) restent ceux de la dernière photo. Pilotage : bandeau « Détail arrêté à
+  HH:MM » si le détail a plus de 45 min de retard sur la caisse, ou « la caisse
+  n'envoie que les totaux » si aucun détail n'a été reçu du service.
+- **Où** : `supabase/functions/laddition-live/index.ts` (v11),
+  `scripts/migration-laddition-detail.sql`, `pilotage/index.html`.
+- **Au passage** : les photos L'Addition portent un champ `goal` (objectif saisi
+  dans la caisse) et `version_app` ; non exploités.
+
 ## 🔐 L'Addition : reconnexion automatique avec les identifiants du compte (v143, 05/12/2026)
 
 - **Pourquoi** : coupures de plus en plus fréquentes. Le refreshToken expire à
