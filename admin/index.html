@@ -746,10 +746,20 @@
             <div id="laddition-section" class="admin-section">
                 <div class="ladd-card">
                     <h3>🔑 Jeton L'Addition</h3>
-                    <p class="ladd-intro">La synchro du CA live et du stock caisse utilise un jeton de session L'Addition qui vit <strong>18 à 19 jours</strong>, sans prolongation possible. Un rappel Telegram part chaque matin à partir du 15<sup>e</sup> jour.</p>
+                    <p class="ladd-intro">La synchro du CA live et du stock caisse se connecte à L'Addition avec le compte enregistré ci-dessous. Quand L'Addition coupe la session (tous les 18 jours, ou dès qu'on ouvre le live avec le même compte), elle se reconnecte toute seule. Sans identifiants, il faut coller un jeton à la main (bloc de secours plus bas).</p>
                     <div id="ladd-etat" class="ladd-etat"><div class="loading-spinner">Chargement…</div></div>
                     <div class="ladd-form">
-                        <label for="ladd-jeton">Nouveau jeton (cookie <code>refreshToken</code>)</label>
+                        <label for="ladd-identifiant">Connexion automatique : compte L'Addition</label>
+                        <input type="email" id="ladd-identifiant" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Identifiant (e-mail du compte)">
+                        <input type="password" id="ladd-mdp" autocomplete="new-password" placeholder="Mot de passe">
+                        <button class="ladd-btn" id="ladd-btn-ident" onclick="enregistrerIdentifiantsLaddition()">Enregistrer et tester</button>
+                    </div>
+                    <div class="ladd-aide" style="margin-top:10px; padding-top:10px;">
+                        Le mot de passe part chiffré vers la base protégée, il n'est jamais affiché ni conservé sur cet appareil. Si tu changes le mot de passe du compte L'Addition, reviens ici le mettre à jour.
+                        <a href="#" onclick="supprimerIdentifiantsLaddition(); return false;" style="color:#991b1b; margin-left:6px;">Supprimer les identifiants</a>
+                    </div>
+                    <div class="ladd-form" style="margin-top:18px;">
+                        <label for="ladd-jeton">Secours : coller un jeton (cookie <code>refreshToken</code>)</label>
                         <input type="password" id="ladd-jeton" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Coller la valeur du cookie ici">
                         <button class="ladd-btn" id="ladd-btn" onclick="enregistrerJetonLaddition()">Enregistrer et tester</button>
                     </div>
@@ -1653,12 +1663,22 @@
             const texteAge = !etat.jeton_present ? 'aucun jeton enregistré'
                 : age == null ? 'date inconnue'
                 : age === 0 ? 'collé aujourd’hui' : `collé il y a ${age} jour${age > 1 ? 's' : ''}`;
-            let html = `<div class="ladd-tile ${clsJeton}">
-                <div class="k">Dernier jeton</div>
-                <div class="v">${fmtDateHeure(etat.colle_le)}</div>
-                <div class="s">${texteAge}</div>
+            const auto = !!etat.identifiants_present;
+            // Avec la connexion automatique, l age du jeton n est plus un souci : tuiles neutres
+            if (auto && clsJeton !== 'ok') clsJeton = '';
+            let html = `<div class="ladd-tile ${auto ? 'ok' : 'warn'}">
+                <div class="k">Connexion automatique</div>
+                <div class="v">${auto ? '✅ Active' : '⚠️ Non configurée'}</div>
+                <div class="s">${auto
+                    ? `compte ${escHtml(etat.identifiant_masque || '')}${etat.identifiants_le ? `<br>enregistré le ${fmtDateHeure(etat.identifiants_le)}` : ''}`
+                    : 'enregistre l’identifiant et le mot de passe ci-dessous'}</div>
             </div>
             <div class="ladd-tile ${clsJeton}">
+                <div class="k">Dernier jeton</div>
+                <div class="v">${fmtDateHeure(etat.colle_le)}</div>
+                <div class="s">${texteAge}${auto ? '<br>renouvelé automatiquement' : ''}</div>
+            </div>`;
+            if (!auto) html += `<div class="ladd-tile ${clsJeton}">
                 <div class="k">Expiration estimée</div>
                 <div class="v">${fmtDate(etat.expire_vers)}</div>
                 <div class="s">${age == null ? '' : age >= 18 ? 'probablement expiré' : `dans ${18 - age} jour${18 - age > 1 ? 's' : ''} (18 j après collage)`}</div>
@@ -1675,6 +1695,86 @@
                 </div>`;
             });
             zone.innerHTML = html;
+        }
+
+        // Relance la synchro (force = admin ignore l anti-rafale) et affiche le resultat.
+        // sujet = "Jeton" ou "Identifiants" pour les messages.
+        async function testerSynchroLaddition(sujet) {
+            const { data, error: eInv } = await supabaseClient.functions.invoke('laddition-live', { body: { action: 'actualiser', force: true } });
+            let detail = data;
+            if (eInv && !detail) {
+                // Supabase renvoie une erreur generique en HTTP 500 : on lit le corps pour afficher la vraie cause
+                try { detail = await eInv.context?.json?.(); } catch (_) { detail = null; }
+            }
+            const erreurs = (detail && detail.erreurs) || [];
+            if (detail && detail.skipped) {
+                afficherResultatLaddition('ok', `${sujet} enregistré${sujet === 'Identifiants' ? 's' : ''}. Une synchro vient de tourner, la prochaine aura lieu dans moins de 30 minutes.`);
+            } else if (erreurs.length) {
+                const conseil = /identifiants/i.test(erreurs[0])
+                    ? 'Vérifie l’identifiant (e-mail du compte L’Addition) et le mot de passe, puis recommence.'
+                    : 'Vérifie que tu as copié la <strong>valeur</strong> du cookie <code>refreshToken</code> en entier, puis recommence.';
+                afficherResultatLaddition('bad', `${sujet} enregistré${sujet === 'Identifiants' ? 's' : ''} mais L'Addition refuse la connexion : ${escHtml(erreurs[0])}<br>${conseil}`);
+            } else if (detail && Array.isArray(detail.etabs)) {
+                const lignes = detail.etabs.map(t => {
+                    // "freddy: CA 2343.92 / 120 couv. (12 photos)" ou "freddy: aucun service ouvert"
+                    const [etab, reste] = String(t).split(/:\s*/, 2);
+                    const nom = etab === 'freddy' ? 'Freddy' : etab === 'liesel' ? 'Liesel' : etab;
+                    const m = /CA ([\d.]+) \/ (\d+) couv/.exec(reste || '');
+                    return m ? `${nom} : CA du jour ${fmtEuros(m[1])} · ${m[2]} couv.` : `${nom} : ${escHtml(reste || '')}`;
+                });
+                afficherResultatLaddition('ok', `✅ Connexion acceptée, synchro réussie.<br>${lignes.join('<br>') || 'Aucun service ouvert pour le moment.'}`);
+            } else {
+                afficherResultatLaddition('bad', `${sujet} enregistré${sujet === 'Identifiants' ? 's' : ''}, mais le test n’a pas répondu clairement${eInv ? ' (' + escHtml(eInv.message || eInv) + ')' : ''}. Regarde l’état ci-dessus dans 30 minutes.`);
+            }
+        }
+
+        // Connexion automatique : identifiant + mot de passe du compte L Addition.
+        // Envoyes une fois a la base (RPC admin), jamais affiches, jamais conserves ici.
+        async function enregistrerIdentifiantsLaddition() {
+            if (DEMO_MODE) return;
+            const inId = document.getElementById('ladd-identifiant');
+            const inMdp = document.getElementById('ladd-mdp');
+            const btn = document.getElementById('ladd-btn-ident');
+            const res = document.getElementById('ladd-resultat');
+            const identifiant = (inId.value || '').trim();
+            const mdp = inMdp.value || '';
+            if (!identifiant || mdp.length < 4) {
+                showToast('Identifiant et mot de passe requis', 'error');
+                (identifiant ? inMdp : inId).focus();
+                return;
+            }
+            btn.disabled = true;
+            btn.textContent = 'Enregistrement…';
+            res.style.display = 'none';
+            try {
+                const { error } = await supabaseClient.rpc('pbt_admin_laddition_identifiants', { p_identifiant: identifiant, p_mot_de_passe: mdp });
+                inMdp.value = '';
+                if (error) throw new Error(error.message);
+                btn.textContent = 'Test de la connexion…';
+                await testerSynchroLaddition('Identifiants');
+            } catch (e) {
+                console.error('Identifiants L Addition :', e && e.message);
+                afficherResultatLaddition('bad', `Enregistrement refusé : ${escHtml(e.message || e)}`);
+            } finally {
+                inId.value = '';
+                inMdp.value = '';
+                btn.disabled = false;
+                btn.textContent = 'Enregistrer et tester';
+                loadLaddition();
+            }
+        }
+
+        async function supprimerIdentifiantsLaddition() {
+            if (DEMO_MODE) return;
+            if (!confirm('Supprimer les identifiants L’Addition enregistrés ? La synchro retombera sur le jeton collé à la main.')) return;
+            try {
+                const { error } = await supabaseClient.rpc('pbt_admin_laddition_identifiants', { p_identifiant: '', p_mot_de_passe: '' });
+                if (error) throw new Error(error.message);
+                showToast('Identifiants supprimés', 'success');
+            } catch (e) {
+                showToast('Suppression impossible : ' + (e.message || e), 'error');
+            }
+            loadLaddition();
         }
 
         async function enregistrerJetonLaddition() {
@@ -1696,32 +1796,9 @@
                 const { error } = await supabaseClient.rpc('pbt_admin_laddition_jeton', { p_jeton: jeton });
                 input.value = '';
                 if (error) throw new Error(error.message);
-
                 // 2. Test immediat : relance de la synchro
                 btn.textContent = 'Test de la synchro…';
-                const { data, error: eInv } = await supabaseClient.functions.invoke('laddition-live', { body: { action: 'actualiser', force: true } });
-                let detail = data;
-                if (eInv && !detail) {
-                    // Supabase renvoie une erreur generique en HTTP 500 : on lit le corps pour afficher la vraie cause
-                    try { detail = await eInv.context?.json?.(); } catch (_) { detail = null; }
-                }
-                const erreurs = (detail && detail.erreurs) || [];
-                if (detail && detail.skipped) {
-                    afficherResultatLaddition('ok', 'Jeton enregistré. Une synchro vient de tourner, la prochaine aura lieu dans moins de 30 minutes.');
-                } else if (erreurs.length) {
-                    afficherResultatLaddition('bad', `Jeton enregistré mais L'Addition le refuse : ${escHtml(erreurs[0])}<br>Vérifie que tu as copié la <strong>valeur</strong> du cookie <code>refreshToken</code> en entier, puis recommence.`);
-                } else if (detail && Array.isArray(detail.etabs)) {
-                    const lignes = detail.etabs.map(t => {
-                        // "freddy: CA 2343.92 / 120 couv. (12 photos)" ou "freddy: aucun service ouvert"
-                        const [etab, reste] = String(t).split(/:\s*/, 2);
-                        const nom = etab === 'freddy' ? 'Freddy' : etab === 'liesel' ? 'Liesel' : etab;
-                        const m = /CA ([\d.]+) \/ (\d+) couv/.exec(reste || '');
-                        return m ? `${nom} : CA du jour ${fmtEuros(m[1])} · ${m[2]} couv.` : `${nom} : ${escHtml(reste || '')}`;
-                    });
-                    afficherResultatLaddition('ok', `✅ Jeton accepté, synchro réussie.<br>${lignes.join('<br>') || 'Aucun service ouvert pour le moment.'}`);
-                } else {
-                    afficherResultatLaddition('bad', `Jeton enregistré, mais le test n’a pas répondu clairement${eInv ? ' (' + escHtml(eInv.message || eInv) + ')' : ''}. Regarde l’état ci-dessus dans 30 minutes.`);
-                }
+                await testerSynchroLaddition('Jeton');
             } catch (e) {
                 console.error('Jeton L Addition :', e && e.message);
                 afficherResultatLaddition('bad', `Enregistrement refusé : ${escHtml(e.message || e)}`);

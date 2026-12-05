@@ -47,6 +47,35 @@
 - **Où** : `caisse/index.html` (`chargerCaLaddition`, `appliquerCaLaddition`),
   `supabase/functions/laddition-live/index.ts`, `scripts/migration-caisse-ca-laddition.sql`.
 
+## 🔐 L'Addition : reconnexion automatique avec les identifiants du compte (v143, 05/12/2026)
+
+- **Pourquoi** : coupures de plus en plus fréquentes. Le refreshToken expire à
+  18-19 jours **et** tourne à chaque connexion du même compte depuis un
+  navigateur : consulter le live sur Mac ou iPhone invalide le jeton détenu par
+  PBT. Le collage manuel (impossible depuis un iPhone seul) ne suffisait plus.
+- **Mécanisme relevé** (code de l'écran de connexion, sans se connecter) :
+  `POST https://auth.laddition.com/v2/api/auth` avec `identifier`, `password`,
+  `scope: "live-laddition"` → `{ success, refreshToken, back }`. Le reste de la
+  chaîne (refreshToken → accessToken → /api/data) existait déjà.
+- **Décision Eric** : utiliser son compte principal (un sous-utilisateur dédié
+  L'Addition reste possible plus tard : la plateforme en gère).
+- **Où** : identifiant et mot de passe dans `pbt_private.config`
+  (`laddition_identifiant`, `laddition_mot_de_passe`, `laddition_identifiants_le`),
+  écrits par `pbt_admin_laddition_identifiants` (admin seul, jamais renvoyés ;
+  les deux vides = suppression). Mot de passe **en clair** dans cette zone, par
+  nécessité (il faut l'envoyer à L'Addition) : même protection que le jeton.
+  `laddition-live` : si le jeton est refusé et que des identifiants existent →
+  reconnexion, nouveau jeton stocké, `laddition_jeton_colle_le` remis à jour,
+  rappel à zéro ; alerte Telegram seulement si la reconnexion échoue aussi
+  (« identifiants refusés »). `telegram-notif` : rappel du 15e jour désactivé tant
+  que des identifiants existent. Admin › L'Addition : bloc « Connexion
+  automatique » (tuile Active/Non configurée, identifiant masqué `er***@…`),
+  collage du jeton conservé en secours.
+- **Hôtes réseau du bac à sable** : `live.laddition.com` et `auth.laddition.com`
+  ajoutés à l'environnement cloud NuagEB pour relever le mécanisme.
+- **Non garanti** : un éventuel code de vérification (e-mail/SMS) à la première
+  connexion automatique ; le message du serveur s'affiche dans Admin.
+
 ## 🎯 Objectif de CA : base unique Ventes › Objectifs pour Briefing et Rapport (v142, 03/12/2026)
 
 - **Constat (Eric, 3/12)** : le « CA prévu » de la rédaction du briefing venait de

@@ -100,11 +100,14 @@ async function alerterEchec(msg: string) {
     const derniere = Number(await cfgGet("laddition_alerte_le")) || 0;
     if (debut && Date.now() - derniere < RAPPEL_ALERTE_MS) return;
     const depuis = debut ? heureParis(new Date(Number(debut))) : heureParis();
-    const jetonRefuse = /401|403|jeton/i.test(msg);
+    const identifiantsRefuses = /identifiants/i.test(msg);
+    const jetonRefuse = !identifiantsRefuses && /401|403|jeton/i.test(msg);
     const texte = `⚠️ PlanB Tools — Synchro L'Addition en échec${debut ? " (rappel)" : ""}\n`
       + `Depuis : ${depuis}\nErreur : ${msg}\n`
-      + (jetonRefuse
-        ? "\nPour réparer : PlanB Tools → Admin → onglet L'Addition → coller le nouveau cookie refreshToken (Chrome › live.laddition.com › Cmd+Option+I › Application › Cookies)."
+      + (identifiantsRefuses
+        ? "\nLa reconnexion automatique a échoué : mot de passe changé ? PlanB Tools → Admin → onglet L'Addition → bloc Connexion automatique."
+        : jetonRefuse
+        ? "\nPour réparer : PlanB Tools → Admin → onglet L'Addition → enregistrer les identifiants (connexion automatique) ou coller le cookie refreshToken."
         : "\nLe CA live et le stock de Pilotage ne sont plus mis à jour.");
     if (await telegramAdmin(texte)) {
       if (!debut) await cfgSet("laddition_alerte_debut", String(Date.now()));
@@ -136,9 +139,8 @@ function cookiesDe(r: Response): Record<string, string> {
   return out;
 }
 
-async function nouveauAccessToken(): Promise<string> {
-  const refresh = (await cfgGet("laddition_refresh_token")) || Deno.env.get("LADDITION_REFRESH_TOKEN");
-  if (!refresh) throw new Error("jeton L Addition absent : coller le refreshToken (voir scripts/migration-laddition-live.sql)");
+// Echange refreshToken -> accessToken (meme chemin que le navigateur)
+async function accessTokenDepuisRefresh(refresh: string): Promise<string> {
   let cookie = `refreshToken=${refresh}`;
   let r = await fetch(`${BASE}/api/auth/accessToken`, { headers: { Cookie: cookie } });
   if (r.status === 401) {
@@ -155,6 +157,49 @@ async function nouveauAccessToken(): Promise<string> {
   if (!r.ok || !j.accessToken) throw new Error(`L Addition refuse la connexion (HTTP ${r.status}) : jeton a renouveler`);
   await cfgSet("laddition_access_token", j.accessToken);
   return j.accessToken;
+}
+
+// Reconnexion automatique (05/12/2026) : identifiant + mot de passe du compte,
+// ranges par Admin > L Addition dans pbt_private.config. Meme appel que l ecran
+// de connexion d auth.laddition.com. Renvoie le nouveau refreshToken.
+// Les identifiants n apparaissent ni dans les logs ni dans les messages d erreur.
+const AUTH = "https://auth.laddition.com";
+
+async function connexionAvecIdentifiants(): Promise<string> {
+  const [identifiant, mdp] = await Promise.all([cfgGet("laddition_identifiant"), cfgGet("laddition_mot_de_passe")]);
+  if (!identifiant || !mdp) throw new Error("pas d identifiants L Addition enregistres");
+  const r = await fetch(`${AUTH}/v2/api/auth`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Accept": "application/json", "Origin": AUTH, "Referer": `${AUTH}/` },
+    body: JSON.stringify({ identifier: identifiant, password: mdp, scope: "live-laddition" }),
+  });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok || !j?.success || !j?.refreshToken) {
+    const detail = typeof j?.message === "string" ? j.message : typeof j?.error === "string" ? j.error : j?.error?.message || j?.error?.code || "";
+    throw new Error(`identifiants L Addition refuses (HTTP ${r.status}${detail ? ", " + String(detail).slice(0, 120) : ""}) : verifier dans Admin > L Addition`);
+  }
+  await cfgSet("laddition_refresh_token", j.refreshToken);
+  await cfgSet("laddition_jeton_colle_le", new Date().toISOString());
+  await cfgSet("laddition_rappel_jeton_le", "");
+  await cfgSet("laddition_access_token", "");
+  console.log("reconnexion L Addition reussie avec les identifiants");
+  return j.refreshToken;
+}
+
+async function nouveauAccessToken(): Promise<string> {
+  const refresh = (await cfgGet("laddition_refresh_token")) || Deno.env.get("LADDITION_REFRESH_TOKEN");
+  const aIdentifiants = !!(await cfgGet("laddition_identifiant")) && !!(await cfgGet("laddition_mot_de_passe"));
+  if (refresh) {
+    try { return await accessTokenDepuisRefresh(refresh); }
+    catch (e) {
+      if (!aIdentifiants) throw e;
+      console.warn("jeton refuse, reconnexion avec les identifiants :", String((e as Error)?.message || e));
+    }
+  } else if (!aIdentifiants) {
+    throw new Error("jeton L Addition absent : coller le refreshToken ou enregistrer les identifiants dans Admin > L Addition");
+  }
+  const nouveau = await connexionAvecIdentifiants();
+  return await accessTokenDepuisRefresh(nouveau);
 }
 
 async function lireData(): Promise<any> {

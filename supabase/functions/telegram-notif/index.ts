@@ -98,6 +98,8 @@ Deno.serve(async (req) => {
       if (error) throw new Error('config_get: ' + error.message);
       return (data as string | null) || '';
     };
+    // Identifiants enregistres (reconnexion automatique, 05/12/2026) : plus de rappel
+    if (await cfg('laddition_identifiant') && await cfg('laddition_mot_de_passe')) return json({ ok: true, envoye: false, motif: 'reconnexion automatique active' });
     const colle = await cfg('laddition_jeton_colle_le');
     if (!colle) return json({ ok: true, envoye: false, motif: 'date du jeton inconnue' });
     const colleLe = new Date(colle).getTime();
