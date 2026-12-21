@@ -1145,11 +1145,13 @@
             }
 
             try {
-                const { error } = await supabaseClient
+                const { data, error } = await supabaseClient
                     .from('users')
                     .update({ acces_modules: modules })
-                    .eq('id', userId);
+                    .eq('id', userId)
+                    .select('id');
                 if (error) throw error;
+                if (!data || !data.length) throw new Error('modification refusée par la base (session expirée ? reconnecte-toi au portail)');
 
                 const user = users.find(u => u.id === userId);
                 if (user) user.acces_modules = modules;
@@ -1157,7 +1159,7 @@
                 showToast('Accès modules sauvegardés', 'success');
             } catch (e) {
                 console.error('Erreur sauvegarde:', e);
-                showToast('Erreur de sauvegarde', 'error');
+                showToast('Erreur de sauvegarde : ' + (e.message || ''), 'error');
             }
         }
 
@@ -1239,9 +1241,11 @@
             if (document.getElementById('acces-freddy').checked) accesEtabs.push('freddy');
             if (document.getElementById('acces-liesel').checked) accesEtabs.push('liesel');
 
-            // Validation
-            if (!nom || !initiales || !code) {
-                showToast('Veuillez remplir tous les champs', 'error');
+            // Validation (le champ "code" n existe plus depuis la migration PIN haches du
+            // 08/10/2026 : la variable code restait testee ici et bloquait TOUTE sauvegarde
+            // d utilisateur par une erreur JavaScript silencieuse - corrige le 21/12/2026)
+            if (!nom || !initiales || !role || !etablissement) {
+                showToast('Veuillez remplir le nom, les initiales, le rôle et l’établissement', 'error');
                 return;
             }
             if (initiales.length < 2 || initiales.length > 3) {
@@ -1275,11 +1279,15 @@
 
             try {
                 if (editingUser) {
-                    const { error } = await supabaseClient
+                    // .select() : avec RLS, une mise a jour refusee (session expiree, non admin)
+                    // renvoie 0 ligne SANS erreur. On le detecte au lieu d afficher "modifie".
+                    const { data, error } = await supabaseClient
                         .from('users')
                         .update(userData)
-                        .eq('id', editingUser.id);
+                        .eq('id', editingUser.id)
+                        .select('id');
                     if (error) throw error;
+                    if (!data || !data.length) throw new Error('modification refusée par la base (session expirée ? reconnecte-toi au portail)');
                     Object.assign(editingUser, userData);
                     showToast('Utilisateur modifié', 'success');
                 } else {

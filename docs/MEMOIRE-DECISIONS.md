@@ -47,6 +47,25 @@
 - **Où** : `caisse/index.html` (`chargerCaLaddition`, `appliquerCaLaddition`),
   `supabase/functions/laddition-live/index.ts`, `scripts/migration-caisse-ca-laddition.sql`.
 
+## 🛠 Admin : sauvegarde d'un utilisateur cassée depuis octobre (v145, 21/12/2026)
+
+- **Symptôme (Eric, 21/12)** : impossible de modifier les droits et attributions
+  de Jinna (collaboratrice créée le 9/12, équipe « autre » alors qu'elle est en
+  cuisine → pas de case à cocher sur les TAF de production des collègues).
+  Jinna passée en équipe **cuisine** par SQL le 21/12.
+- **Cause** : dans `saveUser()` du module Admin, la validation testait encore
+  `!code`, variable du champ PIN supprimé lors de la migration des PIN hachés
+  (08-09/10/2026). Erreur JavaScript silencieuse au clic sur Enregistrer :
+  **aucune création ni modification d'utilisateur par la modale n'a pu aboutir
+  depuis octobre** (Nikola créé par le veilleur Combo, autres cas faits en SQL).
+  L'onglet Droits (cases par module) fonctionnait, lui.
+- **Correctif** : validation sur nom, initiales, rôle, établissement ; de plus,
+  les mises à jour `users` (modale et onglet Droits) lisent la ligne renvoyée :
+  0 ligne (RLS : session expirée, non admin) → message d'erreur explicite au
+  lieu d'un faux « Utilisateur modifié ».
+- **À retenir** : après une migration qui supprime un champ, chercher ses
+  usages dans TOUS les modules (`grep -n "\bcode\b"`), pas seulement le HTML.
+
 ## 📋 L'Addition Live : dernier détail connu quand la caisse n'envoie que les totaux (v144, 05/12/2026)
 
 - **Constat (Eric, 5/12)** : Pilotage › CA live sans détail pour Freddy, détail OK
